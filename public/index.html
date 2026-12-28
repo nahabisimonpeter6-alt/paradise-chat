@@ -78,6 +78,7 @@ input{background:var(--card);color:var(--ink)}
 #log{background-image:radial-gradient(color-mix(in srgb,var(--lagoon) 18%,transparent) 1.5px,transparent 1.5px);background-size:22px 22px}
 .msg{box-shadow:0 1px 2px #0002}
 #theme{width:34px;height:34px;padding:0;border:0;background:none;cursor:pointer}
+.send textarea{flex:1;min-width:0;resize:none;max-height:120px;font:inherit;padding:12px 16px;border-radius:24px;border:1px solid #b7d3ce;background:var(--card);color:var(--ink)}
 </style>
 </head>
 <body>
@@ -108,7 +109,7 @@ input{background:var(--card);color:var(--ink)}
       <button type="button" id="smile" title="Emoji">😊</button>
       <div id="emoji" hidden></div>
       <button type="button" id="mic" title="Record voice note">🎤</button>
-      <input id="text" placeholder="Type a message" maxlength="4000" autocomplete="off">
+      <textarea id="text" rows="1" placeholder="Type a message" maxlength="4000"></textarea>
       <button id="go" title="Send" hidden>➤</button>
     </form>
   </main>
@@ -116,7 +117,7 @@ input{background:var(--card);color:var(--ink)}
 <script src="/socket.io/socket.io.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-let token = sessionStorage.token, me = sessionStorage.me, socket, people = [], current, typing, timer;
+let token = localStorage.token, me = localStorage.me, socket, people = [], current, typing, timer;
 
 async function api(url, body) {
   const res = await fetch('/api/' + url, {
@@ -131,13 +132,13 @@ async function api(url, body) {
 async function sign(path) {
   try {
     const s = await api(path, { username: $('#user').value, password: $('#pass').value });
-    sessionStorage.token = s.token; sessionStorage.me = s.username;
+    localStorage.token = s.token; localStorage.me = s.username;
     location.reload();
   } catch (e) { $('#error').textContent = e.message; }
 }
 $('#login').onsubmit = e => { e.preventDefault(); sign('login'); };
 $('#join').onclick = () => sign('register');
-const logout = () => { sessionStorage.clear(); location.reload(); };
+const logout = () => { localStorage.removeItem('token'); localStorage.removeItem('me'); location.reload(); };
 $('#logout').onclick = logout;
 
 function el(tag, cls, text) {
@@ -167,7 +168,9 @@ function renderPeople() {
 }
 async function load() {
   people = await api('users');
-  people.forEach(p => { if (p.username === current) p.unread = 0; });
+  people.forEach(p => { if (p.username === current && !document.hidden) p.unread = 0; });
+  const total = people.reduce((n, p) => n + (p.unread || 0), 0);
+  document.title = (total ? '(' + total + ') ' : '') + 'Paradise Chat';
   renderPeople();
 }
 async function open(name) {
@@ -261,7 +264,11 @@ function start() {
     const other = m.group || m.from === me ? m.to : m.from;
     if (other === current) {
       add(m);
-      if (m.from !== me) socket.emit('read', other);
+      if (m.from !== me && !document.hidden) socket.emit('read', other);
+    }
+    if (m.from !== me && (document.hidden || other !== current) && window.Notification?.permission === 'granted') {
+      const note = new Notification(m.group ? 'New group message from ' + m.from : m.from, { body: m.text || '📎 Attachment', tag: other });
+      note.onclick = () => { window.focus(); open(other); note.close(); };
     }
     load();
   });
@@ -318,6 +325,19 @@ function start() {
   };
   $('#text').oninput = () => { toggle(); socket.emit('typing', current); };
   $('#search').oninput = renderPeople;
+  document.addEventListener('click', () => {
+    if (window.Notification?.permission === 'default') Notification.requestPermission();
+  }, { once: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && current) { socket.emit('read', current); load(); }
+  });
+  $('#text').onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('.send').requestSubmit(); }
+  };
+  $('#text').onpaste = e => sendFile(e.clipboardData.files[0]);
+  document.ondragover = e => e.preventDefault();
+  document.ondrop = e => { e.preventDefault(); sendFile(e.dataTransfer.files[0]); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && current) $('#back').click(); });
   document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
     filter = b.dataset.f;
     document.querySelectorAll('#filters button').forEach(x => x.classList.toggle('on', x === b));
